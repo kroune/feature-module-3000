@@ -24,7 +24,7 @@ if [ -f "$GUH/gradle.properties" ]; then cp "$GUH/gradle.properties" guh-gradle.
 assets=()
 add() { if [ -f "$1" ]; then assets+=("$1"); fi; }
 for f in profile/*.jfr.gz graph/memory.html graph/memory.csv graph/gc.csv graph/markers.csv.gz \
-         profiler.log "$SUMMARY_MD" sync.scenarios.ci gradle.properties guh-gradle.properties \
+         profiler.log "$SUMMARY_MD" sync.scenarios.ci settings.gradle.kts gradle.properties guh-gradle.properties \
          gradle/wrapper/gradle-wrapper.properties \
          results/benchmark.csv results/benchmark.html results/studio-sandbox/logs/idea.log; do
   add "$f"

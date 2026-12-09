@@ -31,6 +31,11 @@ on:
         description: "Commit / branch / tag of THIS repo to measure"
         default: "main"
         type: string
+      module_count:
+        description: "Project size; 100 keeps the first 100 foundation/common/core modules from settings.gradle.kts"
+        default: "3000"
+        type: choice
+        options: ["3000", "100"]
       daemon_xmx:
         description: "Gradle daemon heap, -Xmx = -Xms (9g fits; >9g needs ide_xmx=2g — runner is 15.6g total and a healthy 9g sync already peaks at 14.9g used)"
         default: "9g"
@@ -358,6 +363,39 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      - name: Limit project to requested module count
+        if: inputs.module_count != '3000'
+        env:
+          MODULE_COUNT: ${{ inputs.module_count }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          settings = Path("settings.gradle.kts")
+          include_pattern = re.compile(r'^include \("(:[^"]+)"\)$')
+          includes = [match.group(1) for line in settings.read_text().splitlines()
+                      if (match := include_pattern.match(line))]
+          count = int(os.environ["MODULE_COUNT"])
+          selected = set(includes[:count])
+          if len(selected) != count:
+              raise SystemExit(f"Requested {count} modules, but settings declares only {len(includes)}")
+
+          lines = settings.read_text().splitlines(keepends=True)
+          settings.write_text("".join(
+              line for line in lines
+              if not (match := include_pattern.match(line.rstrip("\n"))) or match.group(1) in selected
+          ))
+
+          for project in selected:
+              build_file = Path(project[1:].replace(":", "/")) / "build.gradle.kts"
+              for dependency in re.findall(r'project\("(:[^"]+)"\)', build_file.read_text()):
+                  if dependency not in selected:
+                      raise SystemExit(f"{project} depends on excluded module {dependency}")
+          print(f"Kept {len(selected)} modules: {sorted(selected)}")
+          PY
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -466,6 +504,7 @@ jobs:
             echo "## Android Studio sync — JFR memory measurement"
             echo
             echo "- Project ref: \`${{ inputs.ref }}\`"
+            echo "- Project modules: \`${{ inputs.module_count }}\`"
             echo "- Gradle: \`${{ needs.dist.outputs.label }}\`"
             echo "- IDE: \`${{ needs.idea-dist.outputs.label }}\` (Studio: \`${{ inputs.studio_url }}\`)"
             echo "- Daemon heap: \`${{ inputs.daemon_xmx }}\` (JDK 25, \`-XX:+UseCompactObjectHeaders\`), IDE heap: \`${{ inputs.ide_xmx }}\`"
@@ -499,6 +538,7 @@ jobs:
             profiler.log
             summary.md
             sync.scenarios.ci
+            settings.gradle.kts
             gradle.properties
             gradle/wrapper/gradle-wrapper.properties
             results/*.csv
@@ -514,7 +554,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GRADLE_USER_HOME: ${{ runner.temp }}/guh
           RELEASE_TAG: run-jfr-${{ github.run_number }}
-          RELEASE_TITLE: JFR measure #${{ github.run_number }} — ${{ needs.dist.outputs.label }}, IDE ${{ needs.idea-dist.outputs.label }}, ref ${{ inputs.ref }}, daemon ${{ inputs.daemon_xmx }}, kscpf ${{ inputs.kotlin_script_classpath_fingerprinting }}${{ inputs.dump_marker && format(', dump @{0}', inputs.dump_marker) || '' }}
+          RELEASE_TITLE: JFR measure #${{ github.run_number }} — ${{ inputs.module_count }} modules, ${{ needs.dist.outputs.label }}, IDE ${{ needs.idea-dist.outputs.label }}, ref ${{ inputs.ref }}, daemon ${{ inputs.daemon_xmx }}, kscpf ${{ inputs.kotlin_script_classpath_fingerprinting }}${{ inputs.dump_marker && format(', dump @{0}', inputs.dump_marker) || '' }}
           REPO: ${{ github.repository }}
           SUMMARY_MD: summary.md
         run: |
